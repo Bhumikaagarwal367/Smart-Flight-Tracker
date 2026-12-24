@@ -19,9 +19,10 @@ app.use(express.json());
 // 1. DATABASE SETUP
 // ======================================
 
-const db = new Database(
-    path.join(__dirname, "flight_history.db")
-);
+const DB_PATH = process.env.DB_PATH ||
+    path.join(__dirname, "flight_history.db");
+
+const db = new Database(DB_PATH);
 
 db.pragma("journal_mode = WAL");
 
