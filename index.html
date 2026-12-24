@@ -1,0 +1,806 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#080f1d">
+
+    <title>SkyTrack | Aviation Intelligence</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+        <a class="brand" href="#dashboard">
+            <span class="brand-mark">✈</span>
+            <span>
+                SKY<span>TRACK</span>
+                <small>AVIATION INTELLIGENCE</small>
+            </span>
+        </a>
+
+        <div class="nav-label">WORKSPACE</div>
+
+        <nav class="side-nav">
+            <a class="nav-link active" href="#dashboard">
+                <span class="nav-icon">▦</span>
+                Dashboard
+            </a>
+
+            <a class="nav-link" href="#map-section">
+                <span class="nav-icon">◎</span>
+                Flight Tracker
+            </a>
+
+            <a class="nav-link" href="#weather-section">
+                <span class="nav-icon">☁</span>
+                Weather Intelligence
+            </a>
+
+            <a class="nav-link" href="#aviation-data">
+                <span class="nav-icon">⌁</span>
+                Aviation Data
+            </a>
+
+            <a class="nav-link" href="#about">
+                <span class="nav-icon">ⓘ</span>
+                About SkyTrack
+            </a>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <div class="system-card">
+            <div class="system-top">
+                <span class="pulse-dot"></span>
+                SYSTEM STATUS
+            </div>
+            <strong>Monitoring interface</strong>
+            <p>Live data connection is managed by your SkyTrack backend.</p>
+        </div>
+
+        <div class="sidebar-footer">
+            <span>SKYTRACK</span>
+            <span>PHASE 02</span>
+        </div>
+
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+        <!-- TOPBAR -->
+        <header class="topbar">
+            <div class="breadcrumb">
+                <span>WORKSPACE</span>
+                <b>/</b>
+                <strong id="pageCrumb">Dashboard</strong>
+            </div>
+
+            <div class="topbar-actions">
+                <span class="live-indicator">
+                    <i></i>
+                    LIVE MONITORING
+                </span>
+                <div class="avatar">ST</div>
+            </div>
+        </header>
+
+        <!-- DASHBOARD -->
+        <section class="page-section" id="dashboard">
+
+            <div class="welcome-row">
+                <div>
+                    <div class="eyebrow">
+                        AVIATION OVERVIEW
+                        <span></span>
+                        INDIA REGION
+                    </div>
+
+                    <h1>Flight operations, <em>in focus.</em></h1>
+
+                    <p class="page-subtitle">
+                        A real-time view of aircraft activity and aviation intelligence.
+                    </p>
+                </div>
+
+                <div class="date-chip">
+                    <span>◷</span>
+                    LIVE DATA FEED
+                </div>
+            </div>
+
+            <!-- HERO -->
+            <div class="hero-panel">
+
+                <div class="hero-copy">
+                    <div class="hero-kicker">
+                        YOUR AVIATION COMMAND CENTRE
+                    </div>
+
+                    <h2>
+                        Track the skies.<br>
+                        <span>Understand every journey.</span>
+                    </h2>
+
+                    <p>
+                        Explore aircraft activity, monitor live positions
+                        and learn the systems shaping modern aviation.
+                    </p>
+
+                    <a class="primary-link" href="#map-section">
+                        OPEN FLIGHT TRACKER
+                        <span>↗</span>
+                    </a>
+                </div>
+
+                <div class="hero-visual">
+                    <div class="radar radar-one"></div>
+                    <div class="radar radar-two"></div>
+                    <div class="radar-cross"></div>
+                    <div class="radar-plane">✈</div>
+
+                    <div class="radar-tag tag-one">
+                        ADS-B SIGNAL <b>ACTIVE</b>
+                    </div>
+
+                    <div class="radar-tag tag-two">
+                        INDIA REGION <b>LIVE</b>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- AIRCRAFT STATISTICS -->
+            <div class="section-title-row">
+                <div>
+                    <div class="eyebrow">LIVE TELEMETRY</div>
+                    <h2>Aircraft overview</h2>
+                </div>
+
+                <span class="subtle-label">UPDATED BY YOUR BACKEND</span>
+            </div>
+
+            <div class="stats-grid">
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span>Total aircraft</span>
+                        <span class="stat-icon cyan">✈</span>
+                    </div>
+                    <div class="stat-value" id="totalAircraft">--</div>
+                    <div class="stat-foot">Aircraft received from API</div>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span>In flight</span>
+                        <span class="stat-icon green">↗</span>
+                    </div>
+                    <div class="stat-value" id="activeAircraft">--</div>
+                    <div class="stat-foot">Currently airborne</div>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span>On ground</span>
+                        <span class="stat-icon amber">▰</span>
+                    </div>
+                    <div class="stat-value" id="groundedAircraft">--</div>
+                    <div class="stat-foot">Reported as grounded</div>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span>Last updated</span>
+                        <span class="stat-icon violet">◷</span>
+                    </div>
+                    <div class="stat-value time-value" id="lastUpdated">
+                        Waiting...
+                    </div>
+                    <div class="stat-foot">Latest successful refresh</div>
+                </article>
+
+            </div>
+
+            <!-- FLIGHT SEARCH PREVIEW -->
+            <div class="section-title-row search-heading">
+                <div>
+                    <div class="eyebrow">FLIGHT DISCOVERY</div>
+                    <h2>Find a flight</h2>
+                </div>
+                <span class="subtle-label">
+                    SEARCH UI PREVIEW · API INTEGRATION NEXT
+                </span>
+            </div>
+
+            <div class="search-panel">
+
+                <div class="search-tabs">
+                    <span class="tab-active">BY ROUTE</span>
+                    <span>BY FLIGHT NUMBER</span>
+                </div>
+
+                <div class="route-search-grid">
+
+                    <label class="field-wrap">
+                        <span>FROM</span>
+                        <input type="text" placeholder="Departure airport (e.g. DEL)">
+                    </label>
+
+                    <div class="route-arrow">→</div>
+
+                    <label class="field-wrap">
+                        <span>TO</span>
+                        <input type="text" placeholder="Arrival airport (e.g. BOM)">
+                    </label>
+
+                    <button class="search-button" type="button" disabled>
+                        SEARCH ROUTE ↗
+                    </button>
+
+                </div>
+
+                <p class="integration-note">
+                    Route and flight-number search controls are visual
+                    placeholders in Phase 1. API integration will be added
+                    in a later phase.
+                </p>
+
+            </div>
+
+            <!-- QUICK LINKS -->
+            <div class="quick-grid">
+
+                <a class="quick-card" href="#map-section">
+                    <span class="quick-icon">◎</span>
+                    <div>
+                        <strong>Live flight map</strong>
+                        <small>View aircraft positions and routes</small>
+                    </div>
+                    <b>↗</b>
+                </a>
+
+                <a class="quick-card" href="#aviation-data">
+                    <span class="quick-icon">⌁</span>
+                    <div>
+                        <strong>Aviation knowledge</strong>
+                        <small>Explore technologies and insights</small>
+                    </div>
+                    <b>↗</b>
+                </a>
+
+            </div>
+
+        </section>
+
+        <!-- FLIGHT TRACKER -->
+        <section class="page-section" id="map-section">
+
+            <div class="page-heading">
+                <div>
+                    <div class="eyebrow">LIVE SURVEILLANCE</div>
+                    <h1>Flight <em>tracker</em></h1>
+                    <p class="page-subtitle">
+                        Explore aircraft positions and inspect available flight information.
+                    </p>
+                </div>
+
+                <span class="live-indicator">
+                    <i></i>
+                    OPEN SKY FEED
+                </span>
+            </div>
+
+            <!-- MAP -->
+            <div class="content-panel map-panel">
+
+                <div class="panel-heading">
+                    <div>
+                        <h2>India flight overview</h2>
+                        <p>Live aircraft positions received from OpenSky Network</p>
+                    </div>
+                    <span class="panel-tag">MAP ACTIVE</span>
+                </div>
+
+                <div class="map-area">
+                    <div id="flightMap"></div>
+                </div>
+
+                <div class="map-legend">
+                    <span>✈ Aircraft marker</span>
+                    <span>━ Recorded route</span>
+                    <span class="map-note">Map tiles © OpenStreetMap</span>
+                </div>
+
+            </div>
+
+            <!-- AIRCRAFT DETAILS EXPLORER -->
+            <div class="content-panel aircraft-panel" id="aircraftDetails">
+
+                <div class="panel-heading">
+                    <div>
+                        <div class="eyebrow">AIRCRAFT INTELLIGENCE</div>
+                        <h2>Aircraft Details Explorer</h2>
+                        <p class="details-subtitle">
+                            Select an aircraft marker or table row to inspect live information.
+                        </p>
+                    </div>
+
+                    <span class="panel-tag">LIVE DETAILS</span>
+                </div>
+
+                <div class="details-grid">
+
+                    <div class="detail-card">
+                        <span>CALLSIGN</span>
+                        <h3 id="aircraftName">Not Selected</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>ICAO24 ADDRESS</span>
+                        <h3 id="aircraftIcao">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>COUNTRY</span>
+                        <h3 id="aircraftCountry">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>FLIGHT STATUS</span>
+                        <h3 id="aircraftStatus">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>LATITUDE / LONGITUDE</span>
+                        <h3 id="aircraftLocation">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>ALTITUDE</span>
+                        <h3 id="aircraftAltitude">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>GROUND SPEED</span>
+                        <h3 id="aircraftSpeed">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>HEADING</span>
+                        <h3 id="aircraftHeading">--</h3>
+                    </div>
+
+                    <div class="detail-card">
+                        <span>VERTICAL SPEED</span>
+                        <h3 id="aircraftVerticalSpeed">--</h3>
+                    </div>
+
+                </div>
+
+                <p class="data-source-note">
+                    Aircraft information provided by OpenSky Network.
+                    Availability depends on received aircraft data.
+                </p>
+
+            </div>
+
+            <!-- FLIGHT TABLE -->
+            <div class="content-panel flight-panel" id="flights">
+
+                <div class="panel-heading">
+                    <div>
+                        <div class="eyebrow">AIRCRAFT DIRECTORY</div>
+                        <h2>Live flight information</h2>
+                        <p>Search aircraft currently returned by your backend.</p>
+                    </div>
+                    <span class="panel-tag">LIVE DATA</span>
+                </div>
+
+                <input
+                    type="text"
+                    id="searchInput"
+                    class="flight-search"
+                    placeholder="Search callsign, country or aircraft ID..."
+                >
+
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>CALLSIGN</th>
+                                <th>ICAO24</th>
+                                <th>COUNTRY</th>
+                                <th>ALTITUDE</th>
+                                <th>SPEED</th>
+                                <th>STATUS</th>
+                            </tr>
+                        </thead>
+
+                        <tbody id="flightTable">
+                            <tr>
+                                <td colspan="6">Loading live aircraft data...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <p id="noResults">No matching aircraft found.</p>
+
+                <p class="table-note">
+                    Click a row to focus the aircraft on the map.
+                </p>
+
+            </div>
+
+        </section>
+
+        <!-- WEATHER INTELLIGENCE -->
+        <section class="page-section" id="weather-section">
+
+            <div class="page-heading">
+                <div>
+                    <div class="eyebrow">ATMOSPHERIC CONDITIONS</div>
+                    <h1>Weather <em>intelligence</em></h1>
+                    <p class="page-subtitle">
+                        Explore current weather conditions and a short forecast
+                        for selected Indian cities.
+                    </p>
+                </div>
+
+                <span class="panel-tag">OPEN-METEO DATA</span>
+            </div>
+
+            <div class="content-panel weather-panel">
+
+                <div class="weather-toolbar">
+
+                    <label class="weather-location-control" for="weatherCitySelect">
+                        <span>SELECT LOCATION</span>
+
+                        <select id="weatherCitySelect">
+                            <option value="Ahmedabad">Ahmedabad</option>
+                            <option value="Delhi">Delhi</option>
+                            <option value="Mumbai">Mumbai</option>
+                            <option value="Bengaluru">Bengaluru</option>
+                        </select>
+                    </label>
+
+                    <button class="weather-refresh-button" id="weatherRefreshBtn" type="button">
+                        ↻ REFRESH WEATHER
+                    </button>
+
+                </div>
+
+                <div class="weather-status" id="weatherStatus" role="status">
+                    Choose a city to load current weather.
+                </div>
+
+                <div class="weather-current-card">
+
+                    <div class="weather-current-main">
+
+                        <div class="eyebrow" id="weatherLocationName">
+                            AHMEDABAD
+                        </div>
+
+                        <div class="weather-condition-icon" id="weatherConditionIcon" aria-hidden="true">
+                            ☀
+                        </div>
+
+                        <div class="weather-temperature">
+                            <span id="weatherTemperature">--</span>
+                            <sup>°C</sup>
+                        </div>
+
+                        <h2 id="weatherCondition">Waiting for weather data</h2>
+
+                        <p>
+                            Updated:
+                            <span id="weatherUpdatedAt">--</span>
+                        </p>
+
+                    </div>
+
+                    <div class="weather-metrics-grid">
+
+                        <article class="weather-metric">
+                            <span>HUMIDITY</span>
+                            <strong id="weatherHumidity">--</strong>
+                            <small>Relative humidity</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>PRESSURE</span>
+                            <strong id="weatherPressure">--</strong>
+                            <small>hPa</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>WIND SPEED</span>
+                            <strong id="weatherWindSpeed">--</strong>
+                            <small>km/h</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>WIND DIRECTION</span>
+                            <strong id="weatherWindDirection">--</strong>
+                            <small>Compass direction</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>WIND GUSTS</span>
+                            <strong id="weatherWindGust">--</strong>
+                            <small>km/h</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>VISIBILITY</span>
+                            <strong id="weatherVisibility">--</strong>
+                            <small>km</small>
+                        </article>
+
+                        <article class="weather-metric">
+                            <span>PRECIPITATION</span>
+                            <strong id="weatherPrecipitation">--</strong>
+                            <small>mm</small>
+                        </article>
+
+                    </div>
+
+                </div>
+
+                <div class="weather-forecast-heading">
+                    <div>
+                        <div class="eyebrow">UPCOMING CONDITIONS</div>
+                        <h2>5-day forecast</h2>
+                    </div>
+
+                    <span class="subtle-label">DAILY OUTLOOK</span>
+                </div>
+
+                <div class="weather-forecast-grid" id="weatherForecast">
+                    <div class="weather-forecast-placeholder">
+                        Forecast will appear after weather data loads.
+                    </div>
+                </div>
+
+                <p class="weather-disclaimer">
+                    Weather information is general-purpose data from Open-Meteo.
+                    It is not an official METAR/TAF aviation briefing and must
+                    not be used alone for flight planning or operational safety decisions.
+                </p>
+
+            </div>
+
+        </section>
+
+        <!-- AVIATION DATA -->
+        <section class="page-section" id="aviation-data">
+
+            <div class="page-heading">
+                <div>
+                    <div class="eyebrow">EXPLORE THE ECOSYSTEM</div>
+                    <h1>Aviation <em>data & insights</em></h1>
+                    <p class="page-subtitle">
+                        Explore technologies, systems and data behind modern aviation.
+                    </p>
+                </div>
+
+                <span class="panel-tag">KNOWLEDGE HUB</span>
+            </div>
+
+            <div class="insight-banner">
+                <div class="insight-symbol">⌁</div>
+
+                <div>
+                    <div class="eyebrow">AVIATION TECHNOLOGY</div>
+                    <h2>From aircraft signals to smarter operations.</h2>
+                    <p>
+                        Explore the foundations of flight tracking and
+                        digital systems used across aviation.
+                    </p>
+                </div>
+            </div>
+
+            <div class="knowledge-grid">
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon cyan">⌁</div>
+                    <span class="knowledge-type">SURVEILLANCE</span>
+                    <h3>ADS-B Technology</h3>
+                    <p>
+                        Learn how aircraft broadcast identity, position,
+                        altitude and velocity information.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 01</span>
+                </article>
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon violet">◉</div>
+                    <span class="knowledge-type">AIR TRAFFIC</span>
+                    <h3>Radar Systems</h3>
+                    <p>
+                        Understand how radar supports aircraft detection
+                        and air traffic services.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 02</span>
+                </article>
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon amber">⌘</div>
+                    <span class="knowledge-type">COMMUNICATION</span>
+                    <h3>Aircraft Communications</h3>
+                    <p>
+                        Discover how pilots, aircraft systems and ground
+                        services exchange information.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 03</span>
+                </article>
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon green">▦</div>
+                    <span class="knowledge-type">AIRPORT SYSTEMS</span>
+                    <h3>Airport Automation</h3>
+                    <p>
+                        Explore digital tools used in airport operations
+                        and passenger processing.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 04</span>
+                </article>
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon blue">✈</div>
+                    <span class="knowledge-type">NEXT-GEN FLIGHT</span>
+                    <h3>Drones & UTM</h3>
+                    <p>
+                        Learn about unmanned aircraft systems and
+                        emerging traffic-management concepts.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 05</span>
+                </article>
+
+                <article class="knowledge-card">
+                    <div class="knowledge-icon pink">✳</div>
+                    <span class="knowledge-type">INTELLIGENCE</span>
+                    <h3>AI in Aviation</h3>
+                    <p>
+                        Explore machine learning applications in
+                        predictive maintenance and planning.
+                    </p>
+                    <span class="knowledge-foot">CORE CONCEPT 06</span>
+                </article>
+
+            </div>
+
+            <div class="future-panel">
+                <div>
+                    <div class="eyebrow">FUTURE DEVELOPMENT</div>
+                    <h2>More intelligence, one layer at a time.</h2>
+                    <p>
+                        Weather impact, delay analysis, route-deviation
+                        insights, emissions estimates and an AI aviation
+                        assistant are possible future modules.
+                        These are not active features yet.
+                    </p>
+                </div>
+
+                <span class="future-badge">ROADMAP</span>
+            </div>
+
+        </section>
+
+        <!-- ABOUT -->
+        <section class="page-section" id="about">
+
+            <div class="page-heading">
+                <div>
+                    <div class="eyebrow">PROJECT PROFILE</div>
+                    <h1>About <em>SkyTrack</em></h1>
+                    <p class="page-subtitle">
+                        An aviation technology learning project built around live aircraft data.
+                    </p>
+                </div>
+            </div>
+
+            <div class="content-panel about-content">
+
+                <div class="about-mark">✈</div>
+
+                <div>
+                    <h2>Smart Flight Tracker</h2>
+
+                    <p>
+                        SkyTrack is a learning and development project
+                        designed to explore aircraft locations, flight
+                        information and flight monitoring through an
+                        interactive dashboard.
+
+                        The current implementation uses a browser-based
+                        map and a Node.js backend that retrieves aircraft
+                        state data from OpenSky Network.
+                    </p>
+
+                    <p class="data-source-note">
+                        Data coverage and aircraft availability depend
+                        on the upstream data provider.
+                    </p>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- FOOTER -->
+        <footer class="main-footer">
+            <span>© 2026 SKYTRACK · AVIATION INTELLIGENCE</span>
+            <span>BUILT FOR LEARNING · PHASE 02</span>
+        </footer>
+
+    </main>
+
+</div>
+
+<!-- LEAFLET -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- EXISTING PROJECT JAVASCRIPT -->
+<script src="script.js"></script>
+
+<!-- NAVIGATION -->
+<script>
+(function () {
+
+    const links = document.querySelectorAll(".nav-link");
+    const crumb = document.getElementById("pageCrumb");
+
+    const labels = {
+        dashboard: "Dashboard",
+        "map-section": "Flight Tracker",
+        "weather-section": "Weather Intelligence",
+        "aviation-data": "Aviation Data",
+        about: "About SkyTrack"
+    };
+
+    function updateNavigation() {
+
+        const hash =
+            window.location.hash.replace("#", "") || "dashboard";
+
+        links.forEach(link => {
+
+            const active =
+                link.getAttribute("href") === "#" + hash;
+
+            link.classList.toggle("active", active);
+
+        });
+
+        if (crumb) {
+            crumb.textContent = labels[hash] || "Dashboard";
+        }
+
+    }
+
+    window.addEventListener("hashchange", updateNavigation);
+    updateNavigation();
+
+})();
+</script>
+
+</body>
+</html>
