@@ -1,10 +1,9 @@
 
 const express = require("express");
 const cors = require("cors");
-const Database = require("better-sqlite3");
+const { Pool } = require("pg");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const path = require("path");
 const crypto = require("crypto");
 require("dotenv").config();
 
@@ -12,119 +11,172 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET;
 
-app.use(cors());
-app.use(express.json());
-
 // ======================================
-// 1. DATABASE SETUP
+// CORS AND MIDDLEWARE
 // ======================================
 
-const DB_PATH = process.env.DB_PATH ||
-    path.join(__dirname, "flight_history.db");
+const allowedOrigins = [
+    process.env.FRONTEND_URL,
+    ...(process.env.CORS_ORIGIN || "")
+        .split(",")
+        .map(origin => origin.trim()),
+    "http://localhost:5500",
+    "http://127.0.0.1:5500"
+].filter(Boolean);
 
-const db = new Database(DB_PATH);
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
 
-db.pragma("journal_mode = WAL");
-
-db.exec(`
-    CREATE TABLE IF NOT EXISTS flight_positions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        icao24 TEXT NOT NULL,
-        callsign TEXT,
-        country TEXT,
-        latitude REAL NOT NULL,
-        longitude REAL NOT NULL,
-        altitude_m REAL,
-        speed_ms REAL,
-        direction REAL,
-        on_ground INTEGER,
-        recorded_at INTEGER NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_aircraft_time
-    ON flight_positions (icao24, recorded_at);
-
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL UNIQUE,
-        password TEXT NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS password_reset_tokens (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        token_hash TEXT NOT NULL UNIQUE,
-        expires_at INTEGER NOT NULL,
-        used_at INTEGER,
-        created_at INTEGER NOT NULL,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_password_reset_user
-    ON password_reset_tokens (user_id);
-`);
-
-console.log("Flight history and users database connected!");
-
-const insertPosition = db.prepare(`
-    INSERT INTO flight_positions (
-        icao24, callsign, country,
-        latitude, longitude,
-        altitude_m, speed_ms,
-        direction, on_ground, recorded_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
-
-const savePositions = db.transaction((aircraft) => {
-
-    const recordedAt = Date.now();
-
-    for (const plane of aircraft) {
-
-        insertPosition.run(
-            plane.icao24,
-            plane.callsign,
-            plane.country,
-            plane.latitude,
-            plane.longitude,
-            plane.altitudeMeters,
-            plane.speedMs,
-            plane.direction,
-            plane.onGround ? 1 : 0,
-            recordedAt
+        return callback(
+            new Error("Origin is not allowed by SkyTrack CORS policy.")
         );
     }
-});
+}));
+
+app.use(express.json({ limit: "1mb" }));
 
 // ======================================
-// 2. AUTHENTICATION HELPERS
+// 1. DATABASE SETUP - NEON POSTGRESQL
+// ======================================
+
+if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is missing. Add your Neon connection string.");
+}
+
+const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: { rejectUnauthorized: false },
+    max: 5,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000
+});
+
+async function initializeDatabase() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS flight_positions (
+            id BIGSERIAL PRIMARY KEY,
+            icao24 TEXT NOT NULL,
+            callsign TEXT,
+            country TEXT,
+            latitude DOUBLE PRECISION NOT NULL,
+            longitude DOUBLE PRECISION NOT NULL,
+            altitude_m DOUBLE PRECISION,
+            speed_ms DOUBLE PRECISION,
+            direction DOUBLE PRECISION,
+            on_ground BOOLEAN,
+            recorded_at BIGINT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_aircraft_time
+        ON flight_positions (icao24, recorded_at);
+
+        CREATE TABLE IF NOT EXISTS users (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            password TEXT NOT NULL,
+            created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL
+                REFERENCES users(id) ON DELETE CASCADE,
+            token_hash TEXT NOT NULL UNIQUE,
+            expires_at BIGINT NOT NULL,
+            used_at BIGINT,
+            created_at BIGINT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_password_reset_user
+        ON password_reset_tokens (user_id);
+    `);
+
+    console.log("Neon PostgreSQL database connected and tables are ready!");
+}
+
+// ======================================
+// 2. SAVE FLIGHT POSITIONS
+// ======================================
+
+let positionSaveCount = 0;
+
+async function savePositions(aircraft) {
+    if (!aircraft.length) return;
+
+    const recordedAt = Date.now();
+    const batchSize = 500;
+
+    for (let start = 0; start < aircraft.length; start += batchSize) {
+        const batch = aircraft.slice(start, start + batchSize);
+        const values = [];
+
+        const rows = batch.map((plane, index) => {
+            const base = index * 10;
+
+            values.push(
+                plane.icao24,
+                plane.callsign,
+                plane.country,
+                plane.latitude,
+                plane.longitude,
+                plane.altitudeMeters,
+                plane.speedMs,
+                plane.direction,
+                Boolean(plane.onGround),
+                recordedAt
+            );
+
+            return `(
+                $${base + 1}, $${base + 2}, $${base + 3},
+                $${base + 4}, $${base + 5}, $${base + 6},
+                $${base + 7}, $${base + 8}, $${base + 9},
+                $${base + 10}
+            )`;
+        });
+
+        await pool.query(`
+            INSERT INTO flight_positions (
+                icao24, callsign, country, latitude, longitude,
+                altitude_m, speed_ms, direction, on_ground, recorded_at
+            )
+            VALUES ${rows.join(", ")}
+        `, values);
+    }
+
+    positionSaveCount++;
+
+    if (positionSaveCount >= 100) {
+        positionSaveCount = 0;
+
+        await pool.query(
+            `DELETE FROM flight_positions WHERE recorded_at < $1`,
+            [Date.now() - (7 * 24 * 60 * 60 * 1000)]
+        );
+    }
+}
+
+// ======================================
+// 3. AUTHENTICATION HELPERS
 // ======================================
 
 function createToken(user) {
-
     if (!JWT_SECRET) {
         throw new Error("JWT_SECRET is missing in .env file.");
     }
 
     return jwt.sign(
-        {
-            id: user.id,
-            email: user.email
-        },
+        { id: user.id, email: user.email },
         JWT_SECRET,
-        {
-            expiresIn: "7d"
-        }
+        { expiresIn: "7d" }
     );
 }
 
 function verifyToken(req, res, next) {
-
     try {
-
         if (!JWT_SECRET) {
             return res.status(500).json({
                 success: false,
@@ -142,31 +194,23 @@ function verifyToken(req, res, next) {
         }
 
         const token = authHeader.split(" ")[1];
-
-        const decoded = jwt.verify(token, JWT_SECRET);
-
-        req.user = decoded;
+        req.user = jwt.verify(token, JWT_SECRET);
 
         next();
-
     } catch (error) {
-
         return res.status(401).json({
             success: false,
             message: "Invalid or expired login session. Please login again."
         });
-
     }
 }
 
 // ======================================
-// 3. USER SIGN UP API
+// 4. USER SIGN UP API
 // ======================================
 
 app.post("/api/auth/signup", async (req, res) => {
-
     try {
-
         const { name, email, password } = req.body;
 
         if (
@@ -206,11 +250,12 @@ app.post("/api/auth/signup", async (req, res) => {
             });
         }
 
-        const existingUser = db.prepare(`
-            SELECT id FROM users WHERE email = ?
-        `).get(cleanEmail);
+        const existing = await pool.query(
+            "SELECT id FROM users WHERE email = $1",
+            [cleanEmail]
+        );
 
-        if (existingUser) {
+        if (existing.rows.length) {
             return res.status(409).json({
                 success: false,
                 message: "An account with this email already exists."
@@ -219,17 +264,14 @@ app.post("/api/auth/signup", async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 12);
 
-        const result = db.prepare(`
+        const result = await pool.query(`
             INSERT INTO users (name, email, password)
-            VALUES (?, ?, ?)
-        `).run(
-            cleanName,
-            cleanEmail,
-            hashedPassword
-        );
+            VALUES ($1, $2, $3)
+            RETURNING id
+        `, [cleanName, cleanEmail, hashedPassword]);
 
         const user = {
-            id: Number(result.lastInsertRowid),
+            id: Number(result.rows[0].id),
             name: cleanName,
             email: cleanEmail
         };
@@ -244,10 +286,9 @@ app.post("/api/auth/signup", async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("Signup error:", error.message);
 
-        if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        if (error.code === "23505") {
             return res.status(409).json({
                 success: false,
                 message: "This email is already registered."
@@ -258,19 +299,15 @@ app.post("/api/auth/signup", async (req, res) => {
             success: false,
             message: "Unable to create account right now."
         });
-
     }
-
 });
 
 // ======================================
-// 4. USER LOGIN API
+// 5. USER LOGIN API
 // ======================================
 
 app.post("/api/auth/login", async (req, res) => {
-
     try {
-
         const { email, password } = req.body;
 
         if (
@@ -285,11 +322,13 @@ app.post("/api/auth/login", async (req, res) => {
 
         const cleanEmail = email.trim().toLowerCase();
 
-        const user = db.prepare(`
+        const result = await pool.query(`
             SELECT id, name, email, password
             FROM users
-            WHERE email = ?
-        `).get(cleanEmail);
+            WHERE email = $1
+        `, [cleanEmail]);
+
+        const user = result.rows[0];
 
         if (!user) {
             return res.status(401).json({
@@ -326,31 +365,28 @@ app.post("/api/auth/login", async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("Login error:", error.message);
 
         res.status(500).json({
             success: false,
             message: "Unable to login right now."
         });
-
     }
-
 });
 
 // ======================================
-// 5. VERIFY LOGIN / CURRENT USER API
+// 6. VERIFY LOGIN / CURRENT USER API
 // ======================================
 
-app.get("/api/auth/me", verifyToken, (req, res) => {
-
+app.get("/api/auth/me", verifyToken, async (req, res) => {
     try {
-
-        const user = db.prepare(`
+        const result = await pool.query(`
             SELECT id, name, email, created_at
             FROM users
-            WHERE id = ?
-        `).get(req.user.id);
+            WHERE id = $1
+        `, [req.user.id]);
+
+        const user = result.rows[0];
 
         if (!user) {
             return res.status(401).json({
@@ -359,41 +395,30 @@ app.get("/api/auth/me", verifyToken, (req, res) => {
             });
         }
 
-        res.json({
-            success: true,
-            user
-        });
+        res.json({ success: true, user });
 
     } catch (error) {
-
         console.error("User verification error:", error.message);
 
         res.status(500).json({
             success: false,
             message: "Unable to verify user."
         });
-
     }
-
 });
 
 // ======================================
-// 6. FORGOT PASSWORD API
+// 7. FORGOT PASSWORD API
 // ======================================
 
 app.post("/api/auth/forgot-password", async (req, res) => {
-
     const genericMessage =
         "If an account exists with this email, a password reset link will be sent.";
 
     try {
-
         const { email } = req.body;
 
-        if (
-            typeof email !== "string" ||
-            email.length > 254
-        ) {
+        if (typeof email !== "string" || email.length > 254) {
             return res.json({
                 success: true,
                 message: genericMessage
@@ -402,11 +427,13 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 
         const cleanEmail = email.trim().toLowerCase();
 
-        const user = db.prepare(`
+        const userResult = await pool.query(`
             SELECT id, name, email
             FROM users
-            WHERE email = ?
-        `).get(cleanEmail);
+            WHERE email = $1
+        `, [cleanEmail]);
+
+        const user = userResult.rows[0];
 
         if (!user) {
             return res.json({
@@ -428,16 +455,13 @@ app.post("/api/auth/forgot-password", async (req, res) => {
             });
         }
 
-        // Remove previous unused reset tokens.
-        db.prepare(`
+        await pool.query(`
             DELETE FROM password_reset_tokens
-            WHERE user_id = ? AND used_at IS NULL
-        `).run(user.id);
+            WHERE user_id = $1 AND used_at IS NULL
+        `, [user.id]);
 
-        // Create a secure random reset token.
         const resetToken = crypto.randomBytes(32).toString("hex");
 
-        // Store only the SHA-256 hash.
         const tokenHash = crypto
             .createHash("sha256")
             .update(resetToken)
@@ -445,35 +469,29 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 
         const expiresAt = Date.now() + (30 * 60 * 1000);
 
-        db.prepare(`
+        await pool.query(`
             INSERT INTO password_reset_tokens
             (user_id, token_hash, expires_at, created_at)
-            VALUES (?, ?, ?, ?)
-        `).run(
-            user.id,
-            tokenHash,
-            expiresAt,
-            Date.now()
-        );
+            VALUES ($1, $2, $3, $4)
+        `, [user.id, tokenHash, expiresAt, Date.now()]);
 
         const resetUrl =
             `${frontendUrl.replace(/\/$/, "")}/reset-password.html?token=${resetToken}`;
+
+        const safeName = user.name.replace(/[&<>"']/g, "");
 
         const response = await fetch(
             "https://api.resend.com/emails",
             {
                 method: "POST",
-
                 headers: {
                     "Authorization": `Bearer ${apiKey}`,
                     "Content-Type": "application/json"
                 },
-
                 body: JSON.stringify({
                     from: emailFrom,
                     to: [user.email],
                     subject: "SkyTrack - Reset Your Password",
-
                     html: `
                         <div style="
                             font-family:Arial,sans-serif;
@@ -484,51 +502,38 @@ app.post("/api/auth/forgot-password", async (req, res) => {
                             color:#172033;
                             border-radius:12px;
                         ">
-
                             <h2 style="color:#0891b2;">
                                 SkyTrack Password Recovery
                             </h2>
-
-                            <p>Hello ${user.name.replace(/[&<>"']/g, "")},</p>
-
+                            <p>Hello ${safeName},</p>
                             <p>
                                 We received a request to reset your
                                 SkyTrack account password.
                             </p>
-
                             <p>
                                 Click the button below to create a new password.
                             </p>
-
-                            <a href="${resetUrl}"
-                                style="
-                                    display:inline-block;
-                                    padding:13px 22px;
-                                    background:#0891b2;
-                                    color:white;
-                                    text-decoration:none;
-                                    border-radius:7px;
-                                    font-weight:bold;
-                                ">
-                                Reset Password
-                            </a>
-
+                            <a href="${resetUrl}" style="
+                                display:inline-block;
+                                padding:13px 22px;
+                                background:#0891b2;
+                                color:white;
+                                text-decoration:none;
+                                border-radius:7px;
+                                font-weight:bold;
+                            ">Reset Password</a>
                             <p style="margin-top:25px;">
                                 This link expires in 30 minutes and can
                                 only be used once.
                             </p>
-
                             <p>
                                 If you did not request this change,
                                 you can ignore this email.
                             </p>
-
                             <p>Regards,<br>SkyTrack Team</p>
-
                         </div>
                     `
                 }),
-
                 signal: AbortSignal.timeout(15000)
             }
         );
@@ -536,13 +541,12 @@ app.post("/api/auth/forgot-password", async (req, res) => {
         const result = await response.json();
 
         if (!response.ok) {
-
             console.error("Resend recovery email error:", result);
 
-            db.prepare(`
+            await pool.query(`
                 DELETE FROM password_reset_tokens
-                WHERE token_hash = ?
-            `).run(tokenHash);
+                WHERE token_hash = $1
+            `, [tokenHash]);
 
             return res.status(502).json({
                 success: false,
@@ -552,33 +556,27 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 
         console.log("Password recovery email sent.");
 
-        return res.json({
+        res.json({
             success: true,
             message: genericMessage
         });
 
     } catch (error) {
-
         console.error("Forgot password error:", error.message);
 
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
             message: "Unable to process your request right now."
         });
-
     }
-
 });
 
-
 // ======================================
-// 7. RESET PASSWORD API
+// 8. RESET PASSWORD API
 // ======================================
 
 app.post("/api/auth/reset-password", async (req, res) => {
-
     try {
-
         const { token, password } = req.body;
 
         if (
@@ -603,13 +601,15 @@ app.post("/api/auth/reset-password", async (req, res) => {
             .update(token)
             .digest("hex");
 
-        const resetRecord = db.prepare(`
+        const resetResult = await pool.query(`
             SELECT id, user_id
             FROM password_reset_tokens
-            WHERE token_hash = ?
+            WHERE token_hash = $1
             AND used_at IS NULL
-            AND expires_at > ?
-        `).get(tokenHash, Date.now());
+            AND expires_at > $2
+        `, [tokenHash, Date.now()]);
+
+        const resetRecord = resetResult.rows[0];
 
         if (!resetRecord) {
             return res.status(400).json({
@@ -619,75 +619,72 @@ app.post("/api/auth/reset-password", async (req, res) => {
         }
 
         const hashedPassword = await bcrypt.hash(password, 12);
+        const client = await pool.connect();
 
-        // Update password and consume the token together.
-        const updatePassword = db.transaction(() => {
+        try {
+            await client.query("BEGIN");
 
-            const result = db.prepare(`
+            const consumeResult = await client.query(`
                 UPDATE password_reset_tokens
-                SET used_at = ?
-                WHERE id = ?
+                SET used_at = $1
+                WHERE id = $2
                 AND used_at IS NULL
-                AND expires_at > ?
-            `).run(
-                Date.now(),
-                resetRecord.id,
-                Date.now()
-            );
+                AND expires_at > $3
+                RETURNING id
+            `, [Date.now(), resetRecord.id, Date.now()]);
 
-            if (result.changes !== 1) {
+            if (consumeResult.rowCount !== 1) {
                 throw new Error("Reset link is invalid or already used.");
             }
 
-            db.prepare(`
+            await client.query(`
                 UPDATE users
-                SET password = ?
-                WHERE id = ?
-            `).run(
-                hashedPassword,
-                resetRecord.user_id
-            );
+                SET password = $1
+                WHERE id = $2
+            `, [hashedPassword, resetRecord.user_id]);
 
-            // Invalidate all other reset links for this account.
-            db.prepare(`
+            await client.query(`
                 DELETE FROM password_reset_tokens
-                WHERE user_id = ?
-                AND id != ?
-            `).run(
-                resetRecord.user_id,
-                resetRecord.id
-            );
+                WHERE user_id = $1 AND id != $2
+            `, [resetRecord.user_id, resetRecord.id]);
 
-        });
+            await client.query("COMMIT");
 
-        updatePassword();
+        } catch (transactionError) {
+            await client.query("ROLLBACK");
+            throw transactionError;
 
-        return res.json({
+        } finally {
+            client.release();
+        }
+
+        res.json({
             success: true,
             message: "Password reset successful! Please login with your new password."
         });
 
     } catch (error) {
-
         console.error("Reset password error:", error.message);
 
-        return res.status(400).json({
+        res.status(400).json({
             success: false,
             message: "Unable to reset password. Please request a new link."
         });
-
     }
-
 });
 
-
 // ======================================
-// 8. RESEND TEST EMAIL API
+// 9. RESEND TEST EMAIL API
 // ======================================
 
 app.post("/api/test-email", async (req, res) => {
-
     try {
+        if (process.env.NODE_ENV === "production") {
+            return res.status(404).json({
+                success: false,
+                message: "Not found."
+            });
+        }
 
         const apiKey = process.env.RESEND_API_KEY;
         const emailFrom = process.env.EMAIL_FROM;
@@ -704,17 +701,14 @@ app.post("/api/test-email", async (req, res) => {
             "https://api.resend.com/emails",
             {
                 method: "POST",
-
                 headers: {
                     "Authorization": `Bearer ${apiKey}`,
                     "Content-Type": "application/json"
                 },
-
                 body: JSON.stringify({
                     from: emailFrom,
                     to: [recipient],
                     subject: "SkyTrack - Email Test Successful!",
-
                     html: `
                         <div style="font-family:Arial,sans-serif;padding:25px;">
                             <h2 style="color:#0891b2;">Welcome to SkyTrack!</h2>
@@ -730,7 +724,6 @@ app.post("/api/test-email", async (req, res) => {
         const result = await response.json();
 
         if (!response.ok) {
-
             console.error("Resend error:", result);
 
             return res.status(502).json({
@@ -741,26 +734,23 @@ app.post("/api/test-email", async (req, res) => {
 
         console.log("Test email sent successfully!");
 
-        return res.json({
+        res.json({
             success: true,
             message: "SkyTrack test email sent successfully!"
         });
 
     } catch (error) {
-
         console.error("Test email error:", error.message);
 
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
             message: "Unable to send test email."
         });
-
     }
-
 });
 
 // ======================================
-// 9. OPEN SKY API CONFIGURATION
+// 10. OPENSKY API CONFIGURATION
 // ======================================
 
 const TOKEN_URL =
@@ -772,13 +762,7 @@ const OPENSKY_URL =
 let accessToken = null;
 let tokenExpiry = 0;
 
-
-// ======================================
-// 10. GET OPEN SKY ACCESS TOKEN
-// ======================================
-
 async function getAccessToken() {
-
     if (accessToken && Date.now() < tokenExpiry) {
         return accessToken;
     }
@@ -812,57 +796,45 @@ async function getAccessToken() {
     const data = await response.json();
 
     accessToken = data.access_token;
-
-    tokenExpiry = Date.now() +
-        ((data.expires_in || 1800) - 60) * 1000;
+    tokenExpiry = Date.now() + ((data.expires_in || 1800) - 60) * 1000;
 
     console.log("OpenSky authentication successful!");
 
     return accessToken;
 }
 
-
 // ======================================
 // 11. HOME ROUTE
 // ======================================
 
 app.get("/", (req, res) => {
-
     res.send("SkyTrack Aviation Intelligence Backend is Running!");
-
 });
-
 
 // ======================================
 // 12. API STATUS
 // ======================================
 
 app.get("/api/status", (req, res) => {
-
     res.json({
         success: true,
         message: "SkyTrack API is working!",
         backend: "Node.js + Express",
-        database: "SQLite connected",
+        database: "Neon PostgreSQL connected",
         authentication: "Enabled"
     });
-
 });
-
 
 // ======================================
 // 13. LIVE AIRCRAFT DATA
 // ======================================
 
 app.get("/api/flights", async (req, res) => {
-
     try {
-
         const token = await getAccessToken();
 
         const flightResponse = await fetch(
-            OPENSKY_URL +
-            "?lamin=6&lomin=68&lamax=37&lomax=98",
+            OPENSKY_URL + "?lamin=6&lomin=68&lamax=37&lomax=98",
             {
                 headers: {
                     Authorization: `Bearer ${token}`
@@ -871,11 +843,7 @@ app.get("/api/flights", async (req, res) => {
         );
 
         if (!flightResponse.ok) {
-
-            console.error(
-                "Flight API error:",
-                await flightResponse.text()
-            );
+            console.error("Flight API error:", await flightResponse.text());
 
             return res.status(flightResponse.status).json({
                 success: false,
@@ -892,88 +860,74 @@ app.get("/api/flights", async (req, res) => {
                 plane[6] !== null
             )
             .map(plane => ({
-
                 icao24: plane[0],
                 callsign: plane[1]?.trim() || "Unknown",
                 country: plane[2],
-
                 longitude: plane[5],
                 latitude: plane[6],
-
                 altitudeMeters: plane[7],
                 altitude: plane[7] !== null
                     ? Math.round(plane[7]) + " m"
                     : "Unknown",
-
                 onGround: plane[8],
-
                 speedMs: plane[9],
                 speed: plane[9] !== null
                     ? Math.round(plane[9] * 3.6) + " km/h"
                     : "Unknown",
-
                 direction: plane[10],
                 verticalRate: plane[11]
-
             }));
 
-        savePositions(aircraft);
+        await savePositions(aircraft);
 
         res.json({
-
             success: true,
             source: "OpenSky Network",
             totalAircraft: aircraft.length,
             lastUpdated: new Date().toISOString(),
-            aircraft: aircraft
-
+            aircraft
         });
 
     } catch (error) {
-
         console.error("Server error:", error.message);
 
         res.status(500).json({
             success: false,
             message: error.message
         });
-
     }
-
 });
-
 
 // ======================================
 // 14. AIRCRAFT ROUTE HISTORY
 // ======================================
 
-app.get("/api/flights/:icao24/history", (req, res) => {
-
+app.get("/api/flights/:icao24/history", async (req, res) => {
     try {
-
         const icao24 = req.params.icao24.toLowerCase();
 
         const requestedLimit = Number(req.query.limit) || 500;
+        const limit = Math.min(Math.max(requestedLimit, 1), 1000);
 
-        const limit = Math.min(
-            Math.max(requestedLimit, 1),
-            1000
-        );
-
-        const positions = db.prepare(`
+        const result = await pool.query(`
             SELECT
                 latitude,
                 longitude,
                 altitude_m AS altitude,
                 speed_ms AS speed,
                 direction,
-                on_ground AS onGround,
-                recorded_at AS recordedAt
+                on_ground AS "onGround",
+                recorded_at AS "recordedAt"
             FROM flight_positions
-            WHERE icao24 = ?
+            WHERE icao24 = $1
             ORDER BY recorded_at ASC
-            LIMIT ?
-        `).all(icao24, limit);
+            LIMIT $2
+        `, [icao24, limit]);
+
+        const positions = result.rows.map(position => ({
+            ...position,
+            recordedAt: Number(position.recordedAt)
+        }));
 
         res.json({
             success: true,
@@ -983,50 +937,40 @@ app.get("/api/flights/:icao24/history", (req, res) => {
         });
 
     } catch (error) {
-
         console.error("History error:", error.message);
 
         res.status(500).json({
             success: false,
             message: "Unable to retrieve flight history."
         });
-
     }
-
 });
-
 
 // ======================================
 // 15. HISTORY DATABASE STATISTICS
 // ======================================
 
-app.get("/api/history/stats", (req, res) => {
-
+app.get("/api/history/stats", async (req, res) => {
     try {
-
-        const result = db.prepare(`
+        const statsResult = await pool.query(`
             SELECT
-                COUNT(*) AS totalPositions,
-                COUNT(DISTINCT icao24) AS trackedAircraft
+                COUNT(*)::INTEGER AS "totalPositions",
+                COUNT(DISTINCT icao24)::INTEGER AS "trackedAircraft"
             FROM flight_positions
-        `).get();
+        `);
 
         res.json({
             success: true,
-            database: result
+            database: statsResult.rows[0]
         });
 
     } catch (error) {
-
         res.status(500).json({
             success: false,
             message: error.message
         });
-
     }
-
 });
-
 
 // ======================================
 // 16. AVIATION WEATHER - METAR API
@@ -1045,9 +989,7 @@ const allowedAirports = {
 const metarCache = new Map();
 
 app.get("/api/weather/metar", async (req, res) => {
-
     try {
-
         const airport = String(req.query.airport || "")
             .toUpperCase()
             .trim();
@@ -1066,7 +1008,6 @@ app.get("/api/weather/metar", async (req, res) => {
         }
 
         const url = new URL(METAR_API_URL);
-
         url.searchParams.set("ids", airport);
         url.searchParams.set("format", "json");
 
@@ -1115,18 +1056,14 @@ app.get("/api/weather/metar", async (req, res) => {
         res.json(result);
 
     } catch (error) {
-
         console.error("METAR API error:", error.message);
 
         res.status(502).json({
             success: false,
             message: "Unable to retrieve METAR data right now."
         });
-
     }
-
 });
-
 
 // ======================================
 // 17. AVIATION WEATHER - TAF API
@@ -1138,9 +1075,7 @@ const TAF_API_URL =
 const tafCache = new Map();
 
 app.get("/api/weather/taf", async (req, res) => {
-
     try {
-
         const airport = String(req.query.airport || "")
             .toUpperCase()
             .trim();
@@ -1159,7 +1094,6 @@ app.get("/api/weather/taf", async (req, res) => {
         }
 
         const url = new URL(TAF_API_URL);
-
         url.searchParams.set("ids", airport);
         url.searchParams.set("format", "json");
 
@@ -1208,29 +1142,34 @@ app.get("/api/weather/taf", async (req, res) => {
         res.json(result);
 
     } catch (error) {
-
         console.error("TAF API error:", error.message);
 
         res.status(502).json({
             success: false,
             message: "Unable to retrieve TAF forecast right now."
         });
-
     }
-
 });
-
 
 // ======================================
 // 18. START SERVER
 // ======================================
 
-app.listen(PORT, () => {
+async function startServer() {
+    try {
+        await initializeDatabase();
 
-    console.log(
-        `SkyTrack server running at http://localhost:${PORT}`
-    );
+        app.listen(PORT, "0.0.0.0", () => {
+            console.log(`SkyTrack server running on port ${PORT}`);
+            console.log("Authentication APIs are ready.");
+        });
 
-    console.log("Authentication APIs are ready.");
+    } catch (error) {
+        console.error("Unable to start SkyTrack:", error.message);
 
-});
+        await pool.end();
+        process.exit(1);
+    }
+}
+
+startServer();
