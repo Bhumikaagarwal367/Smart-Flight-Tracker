@@ -9,7 +9,7 @@ let selectedAircraftId = null;
 const aircraftMarkers = new Map();
 const animationFrames = new Map();
 
-const API_URL = "http://localhost:5000";
+const API_URL = "https://skytrack-backend-diw2.onrender.com";
 const MAX_ROUTE_POINTS = 500;
 
 let map;
