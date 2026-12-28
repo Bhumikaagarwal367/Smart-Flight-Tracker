@@ -771,7 +771,7 @@ async function getAccessToken() {
     const clientSecret = process.env.OPEN_SKY_CLIENT_SECRET;
 
     if (!clientId || !clientSecret) {
-        throw new Error("OpenSky credentials are missing in .env file.");
+        throw new Error("OpenSky credentials are missing.");
     }
 
     const body = new URLSearchParams({
@@ -780,27 +780,56 @@ async function getAccessToken() {
         client_secret: clientSecret
     });
 
-    const response = await fetch(TOKEN_URL, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/x-www-form-urlencoded"
-        },
-        body
-    });
+    try {
+        console.log("Connecting to OpenSky authentication server...");
 
-    if (!response.ok) {
-        console.error("Authentication failed:", await response.text());
-        throw new Error("OpenSky authentication failed.");
+        const response = await fetch(TOKEN_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body,
+            signal: AbortSignal.timeout(20000)
+        });
+
+        if (!response.ok) {
+            const errorText = await response.text();
+
+            console.error("OpenSky authentication HTTP status:",
+                response.status
+            );
+
+            console.error("OpenSky response:", errorText);
+
+            throw new Error(
+                `OpenSky authentication failed with status ${response.status}`
+            );
+        }
+
+        const data = await response.json();
+
+        if (!data.access_token) {
+            throw new Error("OpenSky did not return an access token.");
+        }
+
+        accessToken = data.access_token;
+
+        tokenExpiry = Date.now() +
+            ((data.expires_in || 1800) - 60) * 1000;
+
+        console.log("OpenSky authentication successful!");
+
+        return accessToken;
+
+    } catch (error) {
+        console.error("OpenSky authentication diagnostic:", {
+            name: error.name,
+            message: error.message,
+            cause: error.cause?.message || "No additional cause"
+        });
+
+        throw error;
     }
-
-    const data = await response.json();
-
-    accessToken = data.access_token;
-    tokenExpiry = Date.now() + ((data.expires_in || 1800) - 60) * 1000;
-
-    console.log("OpenSky authentication successful!");
-
-    return accessToken;
 }
 
 // ======================================
