@@ -48,9 +48,9 @@ SkyTrack follows a full-stack architecture:
 
 ## 📌 Current Development Status
 
-The frontend, backend, authentication system, database integration, and aviation dashboard have been developed and deployed.
+The frontend is deployed on Vercel, while the backend and database integration are deployed using Render and Neon PostgreSQL. The authentication system and core aviation dashboard have been implemented.
 
-Live flight-data connectivity in the deployed environment is currently being improved. Some external aviation data providers may be inaccessible from the hosting environment.
+**Note:** Screenshots above are captured from the local development environment. Live flight-data connectivity in the deployed environment is currently being improved due to external aviation API accessibility limitations..
 
 ## 🎯 Future Improvements
 
@@ -59,9 +59,5 @@ Live flight-data connectivity in the deployed environment is currently being imp
 - Flight delay and weather impact analysis.
 - Advanced aviation analytics.
 - AI-powered aviation insights and alerts.
-
-## 👩‍💻 Developer
-
-Independently developed as an aviation technology and full-stack development project.
-
+- 
 **SkyTrack – Bringing Aviation Intelligence into Focus.** ✈️
