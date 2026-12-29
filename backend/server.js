@@ -855,6 +855,91 @@ app.get("/api/status", (req, res) => {
 });
 
 // ======================================
+// TEMPORARY FLIGHT SOURCE CONNECTIVITY TEST
+// ======================================
+
+app.get("/api/diagnostics/flight-sources", async (req, res) => {
+    const results = {};
+
+    // Test 1: OpenSky
+    try {
+        const token = await getAccessToken();
+
+        const response = await fetch(
+            OPENSKY_URL + "?lamin=6&lomin=68&lamax=37&lomax=98",
+            {
+                headers: {
+                    Authorization: `Bearer ${token}`
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        results.openSky = {
+            connected: true,
+            totalAircraft: (data.states || []).filter(
+                plane => plane[5] !== null && plane[6] !== null
+            ).length
+        };
+
+    } catch (error) {
+        results.openSky = {
+            connected: false,
+            error: error.message
+        };
+    }
+
+    // Test 2: adsb.lol
+    try {
+        const response = await fetch(
+            "https://api.adsb.lol/v2/point/22.5/78.9/250",
+            {
+                headers: {
+                    Accept: "application/json"
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        results.adsbLol = {
+            connected: true,
+            totalAircraft: Array.isArray(data.ac)
+                ? data.ac.filter(
+                    plane => plane.lat != null && plane.lon != null
+                ).length
+                : 0,
+            lastUpdated: data.now
+                ? new Date(data.now).toISOString()
+                : null
+        };
+
+    } catch (error) {
+        results.adsbLol = {
+            connected: false,
+            error: error.message
+        };
+    }
+
+    res.json({
+        success: true,
+        message: "Flight source connectivity test completed.",
+        results
+    });
+});
+
+// ======================================
 // 13. LIVE AIRCRAFT DATA
 // ======================================
 
