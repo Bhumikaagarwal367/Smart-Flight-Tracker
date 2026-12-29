@@ -855,6 +855,7 @@ app.get("/api/status", (req, res) => {
 });
 
 // ======================================
+// ======================================
 // TEMPORARY FLIGHT SOURCE CONNECTIVITY TEST
 // ======================================
 
@@ -932,6 +933,35 @@ app.get("/api/diagnostics/flight-sources", async (req, res) => {
         };
     }
 
+    // Test 3: General internet connectivity
+    const testUrls = {
+        google: "https://www.google.com",
+        cloudflare: "https://1.1.1.1",
+        adsb: "https://api.adsb.lol"
+    };
+
+    results.network = {};
+
+    for (const [name, url] of Object.entries(testUrls)) {
+        try {
+            const response = await fetch(url, {
+                signal: AbortSignal.timeout(10000)
+            });
+
+            results.network[name] = {
+                connected: true,
+                status: response.status
+            };
+
+        } catch (error) {
+            results.network[name] = {
+                connected: false,
+                error: error.message,
+                cause: error.cause?.code || null
+            };
+        }
+    }
+
     res.json({
         success: true,
         message: "Flight source connectivity test completed.",
@@ -939,6 +969,7 @@ app.get("/api/diagnostics/flight-sources", async (req, res) => {
     });
 });
 
+// ======================================
 // ======================================
 // 13. LIVE AIRCRAFT DATA
 // ======================================
@@ -952,12 +983,16 @@ app.get("/api/flights", async (req, res) => {
             {
                 headers: {
                     Authorization: `Bearer ${token}`
-                }
+                },
+                signal: AbortSignal.timeout(20000)
             }
         );
 
         if (!flightResponse.ok) {
-            console.error("Flight API error:", await flightResponse.text());
+            console.error(
+                "Flight API error:",
+                await flightResponse.text()
+            );
 
             return res.status(flightResponse.status).json({
                 success: false,
